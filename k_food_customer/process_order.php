@@ -19,31 +19,75 @@ header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type');
 
 try {
-    // Get the raw POST data
+    // Get the raw POST data and decode
     $jsonData = file_get_contents('php://input');
-    $data = json_decode($jsonData, true);
+    if (!$jsonData) {
+        throw new Exception("No data received");
+    }
 
-    // Validate required fields
-    $requiredFields = ['customerName', 'email', 'phone', 'address', 'cartItems', 'paymentMethod', 'totalAmount'];
-    foreach ($requiredFields as $field) {
-        if (!isset($data[$field]) || empty($data[$field])) {
-            throw new Exception("Missing required field: $field");
+    $data = json_decode($jsonData, true);
+    if (json_last_error() !== JSON_ERROR_NONE) {
+        throw new Exception("Invalid JSON format: " . json_last_error_msg());
+    }
+
+    // Log received data for debugging
+    error_log("Received order data: " . print_r($data, true));
+
+    // Debug log
+    error_log("Validating order data structure: " . print_r($data, true));
+
+    // Validate main data structure
+    if (!isset($data['customerInfo']) || !isset($data['payment']) || !isset($data['items']) || !isset($data['amounts'])) {
+        throw new Exception("Missing required data sections: " . implode(", ", array_diff(['customerInfo', 'payment', 'items', 'amounts'], array_keys($data))));
+    }
+
+    // Validate customer info
+    $requiredCustomerFields = ['name', 'email', 'phone', 'address'];
+    foreach ($requiredCustomerFields as $field) {
+        if (!isset($data['customerInfo'][$field]) || trim($data['customerInfo'][$field]) === '') {
+            throw new Exception("Missing or empty customer field: $field");
         }
     }
 
     // Validate email format
-    if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
+    if (!filter_var($data['customerInfo']['email'], FILTER_VALIDATE_EMAIL)) {
         throw new Exception("Invalid email format");
     }
 
-    // Validate phone number (basic validation)
-    if (!preg_match("/^[0-9+\-\s()]*$/", $data['phone'])) {
+    // Validate phone number
+    if (!preg_match("/^[0-9+\-\s()]*$/", $data['customerInfo']['phone'])) {
         throw new Exception("Invalid phone number format");
     }
 
-    // Validate cartItems
-    if (!is_array($data['cartItems']) || empty($data['cartItems'])) {
-        throw new Exception("Cart is empty");
+    // Validate payment info
+    if (!isset($data['payment']['method']) || trim($data['payment']['method']) === '') {
+        throw new Exception("Payment method is required");
+    }
+
+    // Validate items array
+    if (!is_array($data['items']) || empty($data['items'])) {
+        throw new Exception("Cart items are required");
+    }
+
+    // Validate item structure
+    foreach ($data['items'] as $index => $item) {
+        if (!isset($item['name']) || !isset($item['price']) || !isset($item['quantity'])) {
+            throw new Exception("Invalid item structure at index $index");
+        }
+        if (!is_numeric($item['price']) || $item['price'] < 0) {
+            throw new Exception("Invalid price for item: {$item['name']}");
+        }
+        if (!is_numeric($item['quantity']) || $item['quantity'] < 1) {
+            throw new Exception("Invalid quantity for item: {$item['name']}");
+        }
+    }
+
+    // Validate amounts
+    $requiredAmounts = ['subtotal', 'deliveryFee', 'total'];
+    foreach ($requiredAmounts as $field) {
+        if (!isset($data['amounts'][$field]) || !is_numeric($data['amounts'][$field]) || $data['amounts'][$field] < 0) {
+            throw new Exception("Invalid amount for: $field");
+        }
     }
 
     // Start transaction
@@ -74,7 +118,7 @@ try {
             }
         } while ($exists); // Keep generating until we get a unique number or max attempts reached
         
-        // Insert main order
+        // Insert main order with discount information
         $sql = "INSERT INTO orders (
             user_id,
             customer_name,
@@ -84,8 +128,12 @@ try {
             payment_status,
             delivery_address,
             contact_number,
-            special_instructions
-        ) VALUES (?, ?, ?, ?, 'Pending', ?, ?, ?, ?)";
+            special_instructions,
+            promo_id,
+            discount_amount,
+            senior_pwd_discount,
+            senior_pwd_id
+        ) VALUES (?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?)";
             
         $stmt = $conn->prepare($sql);
         if (!$stmt) {
@@ -93,17 +141,36 @@ try {
         }
 
         $userId = $_SESSION['user_id']; // User is guaranteed to be logged in at this point
-        $paymentStatus = $data['paymentMethod'] === 'cash' ? 'Pending' : 'Paid';
+        $paymentStatus = $data['payment']['method'] === 'cash' ? 'Pending' : 'Paid';
+        $promoId = null;
+        $discountAmount = $data['amounts']['totalDiscount'] ?? 0;
+        $seniorPwdDiscount = 0;
+        $seniorPwdId = null;
 
-        $stmt->bind_param("issdssss", 
+        // Handle senior/PWD discounts
+        if (isset($data['discounts'])) {
+            if ($data['discounts']['seniorDiscount'] && !empty($data['discounts']['seniorId'])) {
+                $seniorPwdDiscount = $data['amounts']['subtotal'] * 0.20; // 20% senior discount
+                $seniorPwdId = $data['discounts']['seniorId'];
+            } elseif ($data['discounts']['pwdDiscount'] && !empty($data['discounts']['pwdId'])) {
+                $seniorPwdDiscount = $data['amounts']['subtotal'] * 0.15; // 15% PWD discount
+                $seniorPwdId = $data['discounts']['pwdId'];
+            }
+        }
+
+        $stmt->bind_param("issdsssssdds", 
             $userId,
-            $data['customerName'],
+            $data['customerInfo']['name'],
             $orderNumber,
-            $data['totalAmount'],
+            $data['amounts']['total'],
             $paymentStatus,
-            $data['address'],
-            $data['phone'],
-            $data['deliveryInstructions']
+            $data['customerInfo']['address'],
+            $data['customerInfo']['phone'],
+            $data['customerInfo']['deliveryInstructions'],
+            $promoId,
+            $discountAmount,
+            $seniorPwdDiscount,
+            $seniorPwdId
         );
 
         if (!$stmt->execute()) {
@@ -179,9 +246,12 @@ try {
     }
 
 } catch (Exception $e) {
+    error_log("Order processing error: " . $e->getMessage());
     http_response_code(400);
     echo json_encode(array(
         'success' => false,
+        'message' => "Error processing order: " . $e->getMessage(),
+        'errorCode' => 'ORDER_PROCESSING_ERROR',
         'message' => $e->getMessage()
     ));
 } finally {

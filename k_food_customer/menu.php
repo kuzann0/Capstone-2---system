@@ -6,14 +6,25 @@ require_once 'includes/cart_setup.php';
 $pageTitle = "Our Menu";
 
 // Get categories for filter
-$categories = $conn->query("
-    SELECT c.* 
-    FROM categories c
-    INNER JOIN menu_items m ON c.category_id = m.category_id
-    WHERE c.active = 1 AND m.is_available = 1
-    GROUP BY c.category_id
-    ORDER BY c.name
-")->fetch_all(MYSQLI_ASSOC);
+try {
+    $categories = $conn->query("
+        SELECT DISTINCT c.* 
+        FROM categories c
+        INNER JOIN menu_items m ON c.category_id = m.category_id
+        WHERE m.is_available = 1
+        GROUP BY c.category_id
+        ORDER BY c.name
+    ")->fetch_all(MYSQLI_ASSOC);
+} catch (mysqli_sql_exception $e) {
+    // If there's an error (like missing column), use this fallback query
+    $categories = $conn->query("
+        SELECT DISTINCT c.* 
+        FROM categories c
+        INNER JOIN menu_items m ON c.category_id = m.category_id
+        GROUP BY c.category_id
+        ORDER BY c.name
+    ")->fetch_all(MYSQLI_ASSOC);
+}
 
 include 'includes/nav.php';
 ?>

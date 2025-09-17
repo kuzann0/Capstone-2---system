@@ -45,8 +45,21 @@ class DatabaseConnection {
             );
 
             if ($mysqli->connect_error) {
-                throw new Exception("Connection failed: " . $mysqli->connect_error);
+                error_log("Database connection failed: " . $mysqli->connect_error);
+                throw new Exception("Database connection error. Please try again later.");
             }
+
+            // Set charset
+            if (!$mysqli->set_charset($this->config['charset'])) {
+                error_log("Error setting charset: " . $mysqli->error);
+                throw new Exception("Database configuration error.");
+            }
+
+            // Set connection timeout
+            $mysqli->options(MYSQLI_OPT_CONNECT_TIMEOUT, 10);
+            
+            // Set strict mode
+            $mysqli->query("SET SESSION sql_mode = 'STRICT_ALL_TABLES'");
 
             $mysqli->set_charset($this->config['charset']);
             

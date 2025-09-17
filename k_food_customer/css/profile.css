@@ -1,9 +1,21 @@
 /* Profile Page Styles */
+:root {
+  --primary-color: #ff6b6b;
+  --secondary-color: #ff8787;
+  --accent-color: #f03e3e;
+  --text-color: #343a40;
+  --bg-color: #f8f9fa;
+  --border-color: #dee2e6;
+  --shadow-color: rgba(0, 0, 0, 0.1);
+  --success-color: #40c057;
+  --error-color: #fa5252;
+}
+
 .profile-container {
-  max-width: 1000px;
-  margin: 100px auto 40px;
-  padding: 20px;
-  position: relative;
+  max-width: 1200px;
+  margin: 2rem auto;
+  padding: 0 1.5rem;
+  animation: fadeIn 0.3s ease-out;
 }
 
 .profile-header {

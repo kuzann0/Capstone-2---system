@@ -27,6 +27,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($result->num_rows === 1) {
             $user = $result->fetch_assoc();
             if (password_verify($password, $user['password'])) {
+                // Update last login timestamp
+                $updateStmt = $conn->prepare("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE user_id = ?");
+                $updateStmt->bind_param("i", $user['user_id']);
+                $updateStmt->execute();
+                $updateStmt->close();
+                
                 $_SESSION['user_id'] = $user['user_id'];
                 // Check if there's a redirect URL stored in session
                 if (isset($_SESSION['redirect_after_login'])) {
